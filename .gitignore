@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+secrets.toml
+*.avi
+*.mkv
+*.mov
+*.xlsx
+*.xls
+*.csv
+*.npz
+*.pt
