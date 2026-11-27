@@ -100,7 +100,7 @@ def page_pilot():
     st.caption("Selected periods only, not the whole day. Identical or overlapping analyses are counted once.")
     st.markdown("**Minutes each table spent in each status, over all analysed periods**")
     st.altair_chart(minutes_chart(d["table_minutes"]), width="stretch")
-    pid = st.selectbox("Timeline of one analysed period", [p["id"] for p in d["periods"]],
+    pid = st.selectbox("Timeline of one analysed period", [p["id"] for p in sorted(d["periods"], key=lambda p: -p["minutes"])],
                        format_func=lambda i: next(f"{p['recording_date']} · video {p['video_start']}–{p['video_end']} · camera clock about {p['clock_start']}–{p['clock_end']}"
                                                   for p in d["periods"] if p["id"] == i))
     if d["segments"].get(pid):
