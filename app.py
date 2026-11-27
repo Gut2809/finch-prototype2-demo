@@ -11,6 +11,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import upload_page
+
 HERE = Path(__file__).resolve().parent
 DATA = json.loads((HERE / "assets" / "pilot_data.json").read_text(encoding="utf-8"))
 CLIP = HERE / "assets" / "pilot_clip.mp4"
@@ -53,12 +55,31 @@ def timeline_chart(segs):
 
 
 # ------------------------------------------------------------------ pages
+def _secs(hms):
+    h, m, s = (int(x) for x in str(hms).split(":"))
+    return h * 3600 + m * 60 + s
+
+
+def overlaps(periods):
+    """[(label_a, label_b, shared_minutes)] for analysed periods of the same date that share footage."""
+    out = []
+    for i, a in enumerate(periods):
+        for b in periods[i + 1:]:
+            if a["recording_date"] != b["recording_date"]:
+                continue
+            lo, hi = max(_secs(a["video_start"]), _secs(b["video_start"])), min(_secs(a["video_end"]), _secs(b["video_end"]))
+            if hi > lo:
+                out.append((f"{a['video_start']}–{a['video_end']}", f"{b['video_start']}–{b['video_end']}", (hi - lo) / 60))
+    return out
+
+
 def page_home():
     st.title("FINCH — Prototype 2")
     st.markdown("**AI-assisted review of restaurant CCTV and hourly sales.** FINCH points a person to moments worth looking at. "
                 "It does not judge staff or customers and does not identify anyone.")
-    st.info("**This website is a showcase of precomputed results.** It cannot analyse new recordings or sales reports and has no live camera. "
-            "The reusable product, which analyses real CCTV and POS files with the YOLO person detector, is the local Windows version of FINCH.")
+    st.info("**This website shows precomputed Soba House results and a fictional example, and it can analyse a sales report (POS) that you upload "
+            "(access code required).** It cannot analyse CCTV recordings and has no live camera. "
+            "CCTV analysis with the YOLO person detector runs in the local Windows version of FINCH.")
     st.markdown("### What each label on this site means")
     for k in ("real", "pos", "sim", "local", "future"):
         badge(k)
@@ -68,11 +89,14 @@ def page_home():
         ["Explore a fictional example restaurant", "Yes", "Yes"],
         ["Add a restaurant, cameras and table zones", "No", "Yes (local Windows version)"],
         ["Analyse a CCTV recording with YOLO (progress, cancel)", "No", "Yes (local Windows version)"],
-        ["Import a POS report (xlsx/csv) with column mapping", "No", "Yes (local Windows version)"],
+        ["Import a POS report (xlsx/csv) with column mapping and get hourly insights", "Yes, genuine analysis (access code, session only)", "Yes"],
         ["Review unclear moments with evidence clips and record a decision", "Example only", "Yes (local Windows version)"],
         ["Live CCTV monitoring", "No", "Future, not built"]],
         columns=["Function", "This website", "FINCH on the restaurant's computer"]), hide_index=True, width="stretch")
-    st.caption("FINCH is a student prototype tested only at one restaurant (Soba House). Footage and sales data stay on the restaurant's own computer.")
+    st.caption("FINCH is a student prototype tested only at one restaurant (Soba House). "
+               "Data handling: in the local Windows version, recordings and sales files stay on the restaurant's own computer. "
+               "On this website nothing is stored by FINCH, but a sales report you upload is processed in memory on the free hosting provider's servers (see Upload & Analyze), "
+               "so upload only what you are allowed to share. CCTV recordings cannot be uploaded here.")
 
 
 def page_pilot():
@@ -97,7 +121,18 @@ def page_pilot():
     c[1].metric("Minutes of footage analysed", f"{d['analysed_minutes']:.0f}")
     if d.get("recording_hours"):
         c[2].metric("Share of the recording", f"{100 * d['analysed_minutes'] / (d['recording_hours'] * 60):.1f}%")
-    st.caption("Selected periods only, not the whole day. Identical or overlapping analyses are counted once.")
+    listed = sum(p["minutes"] for p in d["periods"])
+    ov = overlaps(d["periods"])
+    st.caption(f"Selected periods only, not the whole day. The {len(d['periods'])} periods below add up to {listed:.0f} minutes, but "
+               + (f"{len(ov)} pair(s) of them cover some of the same footage, so the distinct footage analysed is {d['analysed_minutes']:.0f} minutes. "
+                  "The headline figure and the share use the distinct footage."
+                  if ov else f"none overlap, so the distinct footage analysed is also {d['analysed_minutes']:.0f} minutes."))
+    if ov:
+        st.markdown("**Overlapping periods:** " + "; ".join(f"{a} and {b} share about {m:.1f} min" for a, b, m in ov) + ".")
+    if ov:
+        st.caption("The per-table minutes in the chart below add up all listed periods, so overlapping footage is counted in them more than once "
+                   f"(they total {sum(sum(v.values()) for v in d['table_minutes'].values()) / max(len(d['table_minutes']), 1):.0f} minutes per table versus "
+                   f"{d['analysed_minutes']:.0f} distinct minutes). Review items that fall on the same moment in overlapping periods are listed once.")
     st.markdown("**Minutes each table spent in each status, over all analysed periods**")
     st.altair_chart(minutes_chart(d["table_minutes"]), width="stretch")
     pid = st.selectbox("Timeline of one analysed period", [p["id"] for p in sorted(d["periods"], key=lambda p: -p["minutes"])],
@@ -198,10 +233,17 @@ def page_sample():
     g = st.columns(2)
     g[0].bar_chart(hours["net"], color="#7B8FA3", height=220)
     g[1].bar_chart(hours["customers"], color="#9AA5B1", height=220)
-    st.markdown("### Fictional review item")
-    with st.expander("Table 4 · camera clock about 12:14 · about 38 s"):
-        st.markdown("- **What FINCH saw (invented):** the table was in use before and after, but nobody was visible in between.\n"
-                    "- **What a manager would do:** watch the evidence clip and record whether FINCH's status was right, wrong, or cannot be told.")
+    st.markdown("### Fictional review items (taken from the invented timeline above)")
+    nr = sorted((s for s in segs if s["state"] == "Needs Review"), key=lambda s: s["start_min"])
+    st.markdown(f"The invented timeline above contains **{len(nr)}** Needs Review stretch(es). Each is listed here with the same table and time.")
+    for s in nr:
+        secs = round((s["end_min"] - s["start_min"]) * 60)
+        clock = f"12:{int(s['start_min']):02d}:{int((s['start_min'] % 1) * 60):02d}"
+        with st.expander(f"Table {s['table']} · {s['start_min']:.1f} min into the period · camera clock about {clock} · about {secs} s"):
+            st.markdown("- **What FINCH saw (invented):** the table's status could not be decided for this stretch.\n"
+                        "- **What a manager would do:** watch the evidence clip and record whether FINCH's status was right, wrong, or cannot be told.")
+    if not nr:
+        st.caption("This invented example happens to contain no Needs Review stretch.")
     st.info("To use FINCH with your own restaurant's recordings and sales report, you need the local Windows version.")
 
 
@@ -218,11 +260,12 @@ def page_local():
     st.caption("A browser website cannot take multi-gigabyte recordings or run the detector on this free hosting, so those functions are deliberately not offered here.")
 
 
-PAGES = {"Start Here": page_home, f"Soba House {DASH} Real Pilot": page_pilot, "Try a fictional example": page_sample, "Local Windows version": page_local}
+PAGES = {"Start Here": page_home, "Upload & Analyze": upload_page.render, f"Soba House {DASH} Real Pilot": page_pilot,
+         "Try a fictional example": page_sample, "Local Windows version": page_local}
 with st.sidebar:
     st.markdown("## FINCH")
     st.caption("Restaurant operations monitor · Prototype 2 · public showcase")
     choice = st.radio("Go to", list(PAGES), label_visibility="collapsed")
     st.divider()
-    st.caption("Precomputed results and a fictional sample. No uploads, no live analysis, no cameras.")
+    st.caption("Precomputed pilot results, a fictional sample, and POS-report analysis (access code). No CCTV upload, no live analysis, no cameras.")
 PAGES[choice]()

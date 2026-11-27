@@ -1,6 +1,7 @@
 [server]
-maxUploadSize = 1
+maxUploadSize = 5
 enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
+
